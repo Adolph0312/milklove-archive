@@ -5,11 +5,11 @@ import type { User } from "@supabase/supabase-js";
 import { getSupabase } from "@/lib/supabase";
 
 type Subject = "milklove" | "milk" | "love" | "muvmuv" | "fluffy_family";
-type Category = "event" | "material" | "brand" | "work" | "fan_project";
+type Category = "event" | "material" | "brand" | "work" | "work_promotion";
 type Entry = {
-  id: string; title: string; subject: Subject; subjects?: Subject[] | null; category: Category;
+  id: string; title: string; subject: Subject; subjects?: Subject[] | null; category: Category | "fan_project";
   event_date: string | null; brand_or_organizer: string | null; location: string | null;
-  description: string | null; source_url: string | null; cover_path: string | null;
+  description: string | null; source_url: string | null; source_links?: { x?: string; instagram?: string; youtube?: string; tiktok?: string } | null; cover_path: string | null;
   gallery_paths: string[]; gallery_categories?: Record<string, string> | null; gallery_metadata?: Record<string, { name?: string; source_url?: string; notes?: string }> | null; activity_tags?: string[] | null; gallery_tags?: Record<string, string[]> | null; is_published: boolean; created_at: string;
 };
 const subjects: {value: Subject; label: string}[] = [
@@ -28,16 +28,25 @@ function entrySubjects(entry: Pick<Entry, "subject" | "subjects">): Subject[] {
   return Array.from(new Set(values.filter((value): value is Subject => subjects.some(option => option.value === value))));
 }
 const categories: {value: Category; label: string}[] = [
-  {value:"event",label:"活動"}, {value:"material",label:"官方物料"},
-  {value:"brand",label:"品牌合作"}, {value:"work",label:"作品／宣傳"},
-  {value:"fan_project",label:"粉絲企劃"}
+  {value:"event",label:"活動"},
+  {value:"material",label:"官方物料"},
+  {value:"brand",label:"品牌合作"},
+  {value:"work",label:"作品"},
+  {value:"work_promotion",label:"作品宣傳"}
 ];
-const activityTagOptions = ["FANCON", "FANDAY", "FAN MEETING", "CONCERT", "SERIES FAN MEETING", "GMMTV OFFICIAL", "POP-UP STORE", "BRAND EVENT", "LIVE EVENT", "AWARD"];
+const categoryTagOptions: Record<Category, string[]> = {
+  event: ["FAN FEST", "FAN MEETING", "FANCON", "FANDAY", "CONCERT", "LIVE EVENT", "BRAND EVENT", "STORE OPENING", "FASHION SHOW", "PRESS CONFERENCE", "FESTIVAL", "SPECIAL EVENT", "GMMTV EVENT", "SERIES FAN MEETING", "AWARD"],
+  material: ["OFFICIAL PHOTO", "PHOTOSHOOT", "POSTER", "PROFILE PHOTO", "EVENT PHOTO", "BEHIND THE SCENES PHOTO", "TEASER", "TRAILER", "OFFICIAL VIDEO", "BEHIND THE SCENES", "INTERVIEW", "LIVE BROADCAST", "OFFICIAL ANNOUNCEMENT", "PROMOTIONAL MATERIAL", "SCHEDULE"],
+  brand: ["BRAND AMBASSADOR", "GLOBAL AMBASSADOR", "HOUSE AMBASSADOR", "BRAND FRIEND", "BRAND PARTNER", "BRAND ENDORSEMENT", "BRAND CAMPAIGN", "PRODUCT CAMPAIGN", "BRAND CONTENT", "BRAND COLLABORATION", "PRODUCT LAUNCH", "BRAND GIFTING", "BRAND PHOTOSHOOT", "BRAND FILM", "COMMERCIAL", "TV COMMERCIAL"],
+  work: ["SERIES", "MOVIE", "SHORT FILM", "SPECIAL EPISODE", "OST", "SINGLE", "ALBUM", "MUSIC VIDEO", "COVER SONG", "VARIETY SHOW"],
+  work_promotion: ["OFFICIAL POSTER", "TEASER POSTER", "CHARACTER POSTER", "CONCEPT PHOTO", "STILLS", "PILOT TRAILER", "OFFICIAL TRAILER", "TEASER", "SERIES PROMOTION", "MOVIE PROMOTION", "PRESS TOUR", "MEDIA INTERVIEW"]
+};
+const activityTagOptions = Array.from(new Set(Object.values(categoryTagOptions).flat()));
 const galleryTagOptions = ["COLLECTIBLE CARD", "OFFICIAL POSTER", "OFFICIAL PHOTO", "EVENT PHOTO", "PROMO MATERIAL", "BEHIND THE SCENES", "PRODUCT", "FAN PROJECT"];
 const blank = {
   title:"", subject:"milklove" as Subject, subjects:["milklove"] as Subject[], category:"event" as Category,
   event_date:"", brand_or_organizer:"", location:"", description:"",
-  source_url:"", activity_tags:"", is_published:true
+  source_url:"", source_links:{x:"",instagram:"",youtube:"",tiktok:""}, activity_tags:"", is_published:true
 };
 const supabase = (() => { try { return getSupabase(); } catch { return null; } })();
 
@@ -59,11 +68,13 @@ export default function Home() {
   const [search,setSearch] = useState("");
   const [activityTagFilter,setActivityTagFilter] = useState("");
   const [selectedStatsYear,setSelectedStatsYear] = useState("");
+  const [annualStatsOpen,setAnnualStatsOpen] = useState(false);
   const [calendarYear,setCalendarYear] = useState("");
   const [selectedCalendarDate,setSelectedCalendarDate] = useState<string>("");
   const [calendarSubjectFilter,setCalendarSubjectFilter] = useState<"all"|Subject>("all");
   const [calendarSearch,setCalendarSearch] = useState("");
   const [archiveDisplay,setArchiveDisplay] = useState<"timeline"|"calendar">("timeline");
+  const [selectedTimelineYear,setSelectedTimelineYear] = useState("");
   const [showTagOverview,setShowTagOverview] = useState(false);
   const [tagOverviewSubject,setTagOverviewSubject] = useState<"all"|Subject>("all");
   const [loginOpen,setLoginOpen] = useState(false);
@@ -73,6 +84,8 @@ export default function Home() {
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
   const [editing,setEditing] = useState<string|null>(null);
   const [form,setForm] = useState({...blank});
+  const [customTagDraft,setCustomTagDraft] = useState("");
+  const [customTags,setCustomTags] = useState<{ id: string; category: Category; tag_name: string }[]>([]);
   const [imageFile,setImageFile] = useState<File|null>(null);
   const [galleryFiles,setGalleryFiles] = useState<File[]>([]);
   const [saving,setSaving] = useState(false);
@@ -89,8 +102,21 @@ export default function Home() {
     const query = supabase.from("archive_entries").select("*").order("event_date",{ascending:false,nullsFirst:false});
     const {data,error} = admin ? await query : await query.eq("is_published",true);
     if (error) setError(error.message);
-    else { setEntries(((data ?? []) as Entry[]).map(entry => ({ ...entry, subjects: entrySubjects(entry) }))); setError(""); }
+    else { setEntries(((data ?? []) as Entry[]).map(entry => ({ ...entry, category: entry.category === "fan_project" ? "material" : entry.category, subjects: entrySubjects(entry) }))); setError(""); }
     setLoading(false);
+  }
+
+  async function loadCustomTags() {
+    if (!supabase) return;
+    const { data, error } = await supabase
+      .from("archive_custom_tags")
+      .select("id, category, tag_name")
+      .order("tag_name", { ascending: true });
+    if (error) {
+      setError("自訂標籤載入失敗：" + error.message);
+      return;
+    }
+    setCustomTags((data ?? []) as { id: string; category: Category; tag_name: string }[]);
   }
 
   useEffect(() => {
@@ -123,6 +149,7 @@ export default function Home() {
   },[]);
 
   useEffect(() => { if (ready) void loadEntries(isAdmin); },[ready,isAdmin]);
+  useEffect(() => { if (ready) void loadCustomTags(); },[ready]);
 
   useEffect(() => {
     setGallerySearch("");
@@ -166,7 +193,7 @@ export default function Home() {
       for (const tag of Object.values(entry.gallery_tags ?? {}).flat()) gallery.set(tag, (gallery.get(tag) ?? 0) + 1);
     }
     return {
-      activity: activityTagOptions.map(tag => ({ tag, count: activity.get(tag) ?? 0 })).filter(item => item.count > 0),
+      activity: [...activityTagOptions, ...Array.from(activity.keys()).filter(tag => !activityTagOptions.includes(tag)).sort()].map(tag => ({ tag, count: activity.get(tag) ?? 0 })).filter(item => item.count > 0),
       gallery: galleryTagOptions.map(tag => ({ tag, count: gallery.get(tag) ?? 0 })).filter(item => item.count > 0)
     };
   }, [entries, tagOverviewSubject]);
@@ -265,7 +292,11 @@ export default function Home() {
   }), [activeCalendarYear, calendarEntries]);
 
   const annualStats = useMemo(() => {
-    const scopedEntries = view === "all" ? entries : entries.filter(entry => entrySubjects(entry).includes(view));
+    // Annual activity statistics include only records whose main category is "event".
+    // Other categories (materials, brand collaborations, works, and work promotions)
+    // remain available throughout the archive but are excluded from these statistics.
+    const activityEntries = entries.filter(entry => entry.category === "event");
+    const scopedEntries = view === "all" ? activityEntries : activityEntries.filter(entry => entrySubjects(entry).includes(view));
     const years = new Map<string, {
       entries: number;
       subjects: Record<Subject, number>;
@@ -276,7 +307,12 @@ export default function Home() {
       if (!years.has(year)) years.set(year, {
         entries: 0,
         subjects: { milklove: 0, milk: 0, love: 0, muvmuv: 0, fluffy_family: 0 },
-        activityTags: Object.fromEntries(activityTagOptions.map(tag => [tag, 0]))
+        activityTags: Object.fromEntries(
+          Array.from(new Set([
+            ...categoryTagOptions.event,
+            ...customTags.filter(item => item.category === "event").map(item => item.tag_name)
+          ])).map(tag => [tag, 0])
+        )
       });
       const stats = years.get(year)!;
       stats.entries += 1;
@@ -293,10 +329,19 @@ export default function Home() {
     });
   }, [entries, view]);
 
-  const monthIndex = useMemo(() => timelineGroups
-    .filter(group => group.year !== "日期未提供" && group.month)
-    .map(group => ({ year: group.year, month: group.month, count: group.entries.length }))
-    .sort((a, b) => `${b.year}-${b.month}`.localeCompare(`${a.year}-${a.month}`)), [timelineGroups]);
+  const activeTimelineYear = yearIndex.some(([year]) => year === selectedTimelineYear)
+    ? selectedTimelineYear
+    : (yearIndex[0]?.[0] ?? "");
+
+  const monthIndex = useMemo(() => Array.from({ length: 12 }, (_, index) => {
+    const month = String(index + 1).padStart(2, "0");
+    const group = timelineGroups.find(item => item.year === activeTimelineYear && item.month === month);
+    return { month, count: group?.entries.length ?? 0 };
+  }), [timelineGroups, activeTimelineYear]);
+
+  const displayedTimelineGroups = useMemo(() => timelineGroups.filter(group =>
+    group.year === activeTimelineYear || group.year === "日期未提供"
+  ), [timelineGroups, activeTimelineYear]);
 
   async function signIn(e: FormEvent) {
     e.preventDefault(); setError(""); setNotice("");
@@ -309,15 +354,16 @@ export default function Home() {
     if (!supabase) return;
     await supabase.auth.signOut(); setIsAdmin(false); setUser(null); setNotice("已安全登出。"); await loadEntries(false);
   }
-  function startNew() { setEditing(null); setForm({...blank}); setImageFile(null); setGalleryFiles([]); setModal(true); }
+  function startNew() { setEditing(null); setForm({...blank}); setCustomTagDraft(""); setImageFile(null); setGalleryFiles([]); setModal(true); }
   function startEdit(entry: Entry) {
     setEditing(entry.id);
     setForm({
-      title:entry.title, subject:entry.subject, subjects:entrySubjects(entry), category:entry.category,
+      title:entry.title, subject:entry.subject, subjects:entrySubjects(entry), category:entry.category === "fan_project" ? "material" : entry.category,
       event_date:entry.event_date ?? "", brand_or_organizer:entry.brand_or_organizer ?? "",
       location:entry.location ?? "", description:entry.description ?? "",
-      source_url:entry.source_url ?? "", activity_tags:(entry.activity_tags ?? []).join(", "), is_published:entry.is_published
+      source_url:entry.source_url ?? "", source_links:{x:entry.source_links?.x ?? "",instagram:entry.source_links?.instagram ?? "",youtube:entry.source_links?.youtube ?? "",tiktok:entry.source_links?.tiktok ?? ""}, activity_tags:(entry.activity_tags ?? []).join(", "), is_published:entry.is_published
     });
+    setCustomTagDraft("");
     setImageFile(null); setGalleryFiles([]); setModal(true);
   }
   async function saveEntry(e: FormEvent) {
@@ -360,6 +406,7 @@ export default function Home() {
       location:form.location || null,
       description:form.description || null,
       source_url:form.source_url || null,
+      source_links: Object.fromEntries(Object.entries(form.source_links ?? {}).map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value)),
       activity_tags: form.activity_tags.split(",").map((tag: string) => tag.trim()).filter(Boolean),
       ...(cover_path ? {cover_path} : {}),
       updated_at:new Date().toISOString()
@@ -424,6 +471,73 @@ export default function Home() {
     setForm({ ...form, activity_tags: next.join(", ") });
   }
 
+  async function addCustomActivityTag() {
+    const tag = customTagDraft.trim().replace(/,/g, "");
+    if (!tag || !supabase || !isAdmin) return;
+    const fixedTags = categoryTagOptions[form.category] ?? [];
+    if (fixedTags.some(item => item.toLowerCase() === tag.toLowerCase())) {
+      setError("這個標籤已經是目前分類的固定標籤。");
+      return;
+    }
+    const existingCustom = customTags.find(item =>
+      item.category === form.category && item.tag_name.toLowerCase() === tag.toLowerCase()
+    );
+    const addTagToCurrentForm = () => {
+      const current = form.activity_tags.split(",").map((item: string) => item.trim()).filter(Boolean);
+      if (!current.some((item: string) => item.toLowerCase() === tag.toLowerCase())) {
+        setForm(currentForm => ({ ...currentForm, activity_tags: [...current, tag].join(", ") }));
+      }
+    };
+    if (existingCustom) {
+      addTagToCurrentForm();
+      setCustomTagDraft("");
+      setError("");
+      return;
+    }
+    const { data, error: insertError } = await supabase
+      .from("archive_custom_tags")
+      .insert({ category: form.category, tag_name: tag })
+      .select("id, category, tag_name")
+      .single();
+    if (insertError) {
+      if (insertError.code === "23505") {
+        await loadCustomTags();
+        addTagToCurrentForm();
+        setCustomTagDraft("");
+        setError("");
+        return;
+      }
+      setError("自訂標籤保存失敗：" + insertError.message);
+      return;
+    }
+    if (data) {
+      setCustomTags(currentTags => [...currentTags, data as { id: string; category: Category; tag_name: string }]);
+      addTagToCurrentForm();
+    }
+    setCustomTagDraft("");
+    setError("");
+    setNotice("自訂標籤已保存，可在此分類的其他紀錄中重複使用。");
+  }
+
+  async function deleteCustomTag(tag: { id: string; category: Category; tag_name: string }) {
+    if (!supabase || !isAdmin) return;
+    const confirmed = window.confirm(
+      `確定從「${tag.category}」分類的自訂標籤清單刪除「${tag.tag_name}」？\\n\\n已經使用這個標籤的舊紀錄不會被修改。`
+    );
+    if (!confirmed) return;
+    const { error: deleteError } = await supabase
+      .from("archive_custom_tags")
+      .delete()
+      .eq("id", tag.id);
+    if (deleteError) {
+      setError("自訂標籤刪除失敗：" + deleteError.message);
+      return;
+    }
+    setCustomTags(currentTags => currentTags.filter(item => item.id !== tag.id));
+    setNotice(`已從自訂標籤清單刪除「${tag.tag_name}」。既有紀錄中的標籤保留不變。`);
+    setError("");
+  }
+
   async function setGalleryImageAsCover(entry: Entry, path: string) {
     if (!supabase || !isAdmin) return;
     const { error: updateError } = await supabase.from("archive_entries").update({ cover_path: path }).eq("id", entry.id);
@@ -478,7 +592,7 @@ export default function Home() {
       <div className="headerActions">{isAdmin ? <><span className="adminLabel">管理者模式</span><button className="ghost" onClick={exportBackup}>匯出備份</button><button className="ghost" onClick={signOut}>登出</button></> : <button className="ghost" onClick={()=>setLoginOpen(true)}>管理者登入</button>}</div>
     </header>
     <section className="hero"><div className="eyebrow">A FAN-MADE DIGITAL ARCHIVE</div><h1>Every moment,<br/><em>kept in bloom.</em></h1>
-      <p>收藏 Milk Pansa、Love Pattranite 與 MuvMuv 的活動足跡、官方物料、粉絲企劃與品牌合作。把每一個重要時刻，整理成值得回看的紀錄。</p>
+      <p>收藏 Milk Pansa、Love Pattranite 與 MuvMuv 的活動足跡、官方物料、作品與品牌合作。把每一個重要時刻，整理成值得回看的紀錄。</p>
       <div className="stats"><div><b>{String(entries.length).padStart(2,"0")}</b><small>ARCHIVE ENTRIES</small></div><div><b>∞</b><small>MOMENTS TO KEEP</small></div></div>
     </section>
     <section className="content">
@@ -510,13 +624,17 @@ export default function Home() {
         </div>}
       </section>
       <section aria-label="年度活動統計" style={{margin:"0 0 24px",border:"1px solid #e4e8e1",borderRadius:"16px",padding:"16px",background:"linear-gradient(135deg,#fbfcfa 0%,#fff9fb 100%)"}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:"10px",flexWrap:"wrap",marginBottom:"12px"}}>
-          <div>
-            <h2 style={{margin:0,fontFamily:"Georgia,serif",fontSize:"1.35rem",color:"#29362e"}}>年度活動統計</h2>
-            <p style={{margin:"4px 0 0",fontSize:".8rem",color:"#8a9289"}}>{view === "all" ? "全部專區的年度收錄概況" : `${subjects.find(item => item.value === view)?.label ?? ""} 的年度收錄概況`}</p>
-          </div>
-          <span style={{fontSize:".75rem",letterSpacing:".06em",color:"#8a9289"}}>{annualStats.length} YEARS</span>
-        </div>
+        <button type="button" onClick={() => setAnnualStatsOpen(open => !open)} aria-expanded={annualStatsOpen} aria-controls="annual-stats-content" style={{display:"flex",width:"100%",justifyContent:"space-between",alignItems:"center",gap:"10px",textAlign:"left",border:0,padding:0,background:"transparent",color:"inherit",cursor:"pointer"}}>
+          <span>
+            <span style={{display:"block",fontFamily:"Georgia,serif",fontSize:"1.35rem",fontWeight:700,color:"#29362e"}}>年度活動統計</span>
+            <span style={{display:"block",marginTop:"4px",fontSize:".8rem",color:"#8a9289"}}>{view === "all" ? "僅統計「活動」主分類的年度紀錄" : `${subjects.find(item => item.value === view)?.label ?? ""} 的活動年度統計`}</span>
+          </span>
+          <span style={{display:"flex",alignItems:"center",gap:"10px",flexShrink:0}}>
+            <span style={{fontSize:".75rem",letterSpacing:".06em",color:"#8a9289"}}>{annualStats.length} YEARS</span>
+            <span aria-hidden="true" style={{fontSize:"1.45rem",lineHeight:1,fontWeight:600,color:"#66866b"}}>{annualStatsOpen ? "−" : "+"}</span>
+          </span>
+        </button>
+        {annualStatsOpen && <div id="annual-stats-content" style={{marginTop:"14px"}}>
         {annualStats.length === 0 ? <p style={{margin:0,color:"#8a9289",fontSize:".88rem"}}>目前還沒有可統計的活動紀錄。</p> :
           <>
           <div aria-label="選擇統計年度" style={{display:"flex",flexWrap:"wrap",gap:"7px",marginBottom:"11px"}}>
@@ -557,6 +675,7 @@ export default function Home() {
             </article>)}
           </div>
           </>}
+        </div>}
       </section>
       <div className="sectionTitle"><h2>{archiveDisplay === "timeline" ? "Event Timeline" : "Annual Calendar"}</h2><span>{filtered.length} RECORDS</span></div>
       <div role="group" aria-label="瀏覽模式" style={{display:"flex",gap:"7px",margin:"0 0 18px"}}>
@@ -643,22 +762,22 @@ export default function Home() {
         <p style={{fontSize:".75rem",color:"#8a9289",margin:"12px 2px 0"}}>有活動的日期會以更明顯的綠粉底色、橘色圓點及活動數量標示。點擊日期可在該月份月曆下方查看當天全部活動，點擊活動可開啟完整活動資訊。日曆會沿用目前的專區、分類、關鍵字及標籤篩選。</p>
       </section>}
       {archiveDisplay === "timeline" && <>
-      {!loading && yearIndex.length > 0 && <nav aria-label="年度活動索引" style={{display:"flex",alignItems:"center",gap:"8px",flexWrap:"wrap",margin:"0 0 22px"}}>
+      {!loading && yearIndex.length > 0 && <nav aria-label="年度活動索引" style={{display:"flex",alignItems:"center",gap:"8px",flexWrap:"wrap",margin:"0 0 18px"}}>
         <span style={{fontSize:".78rem",letterSpacing:".08em",color:"#66866b",marginRight:"4px"}}>年度索引</span>
-        {yearIndex.map(([year,count]) => <a key={year} href={`#archive-year-${year}`} style={{display:"inline-flex",alignItems:"center",gap:"7px",padding:"8px 13px",border:"1px solid #d9dfd6",borderRadius:"999px",background:"#f5f8f3",color:"#66866b",textDecoration:"none",fontSize:".9rem"}}>
+        {yearIndex.map(([year,count]) => <button key={year} type="button" onClick={() => setSelectedTimelineYear(year)} aria-pressed={activeTimelineYear===year} style={{display:"inline-flex",alignItems:"center",gap:"7px",padding:"8px 13px",border:`1px solid ${activeTimelineYear===year?"#c8d9c8":"#d9dfd6"}`,borderRadius:"999px",background:activeTimelineYear===year?"#edf4ec":"#fff",color:"#66866b",fontSize:".9rem",cursor:"pointer"}}>
           <strong>{year}</strong><span style={{fontSize:".75rem",color:"#8a9289"}}>{count}</span>
-        </a>)}
+        </button>)}
       </nav>}
-      {!loading && monthIndex.length > 0 && <nav aria-label="月份快速導航" style={{display:"flex",alignItems:"center",gap:"8px",flexWrap:"wrap",margin:"0 0 26px"}}>
-        <span style={{fontSize:".78rem",letterSpacing:".08em",color:"#9a8290",marginRight:"4px"}}>月份導航</span>
-        {monthIndex.map(({year,month,count}) => <a key={`${year}-${month}`} href={`#archive-month-${year}-${month}`} style={{display:"inline-flex",alignItems:"center",gap:"6px",padding:"7px 11px",border:"1px solid #e5e1df",borderRadius:"999px",background:"#fff",color:"#6f7770",textDecoration:"none",fontSize:".82rem"}}>
+      {!loading && activeTimelineYear && <nav aria-label={`${activeTimelineYear} 年月份快速導航`} style={{display:"flex",alignItems:"center",gap:"8px",flexWrap:"wrap",margin:"0 0 26px"}}>
+        <span style={{fontSize:".78rem",letterSpacing:".08em",color:"#9a8290",marginRight:"4px"}}>{activeTimelineYear} 年月份</span>
+        {monthIndex.map(({month,count}) => <a key={`${activeTimelineYear}-${month}`} href={count ? `#archive-month-${activeTimelineYear}-${month}` : undefined} aria-disabled={count===0} style={{display:"inline-flex",alignItems:"center",gap:"6px",padding:"7px 11px",border:"1px solid #e5e1df",borderRadius:"999px",background:count?"#fff":"#f8f8f6",color:count?"#6f7770":"#b7bbb5",textDecoration:"none",fontSize:".82rem",pointerEvents:count?"auto":"none",opacity:count?1:.62}}>
           <strong>{month} 月</strong><span style={{fontSize:".72rem",color:"#9a928d"}}>{count}</span>
         </a>)}
       </nav>}
       {loading ? <div className="empty">正在載入活動資料…</div> : filtered.length===0 ? <div className="empty">目前沒有符合條件的公開活動。</div> :
         <div className="timeline" style={{display:"flex",flexDirection:"column",gap:"30px"}}>
-          {timelineGroups.map((group, groupIndex) => <section id={group.year === "日期未提供" ? "archive-year-undated" : `archive-month-${group.year}-${group.month}`} key={`${group.year}-${group.month || "undated"}`} style={{display:"grid",gridTemplateColumns:"minmax(76px, 110px) minmax(0, 1fr)",gap:"16px",scrollMarginTop:"24px"}}>
-            {group.year !== "日期未提供" && (groupIndex === 0 || timelineGroups[groupIndex - 1].year !== group.year) && <span id={`archive-year-${group.year}`} style={{position:"absolute",scrollMarginTop:"24px"}} />}
+          {displayedTimelineGroups.map((group, groupIndex) => <section id={group.year === "日期未提供" ? "archive-year-undated" : `archive-month-${group.year}-${group.month}`} key={`${group.year}-${group.month || "undated"}`} style={{display:"grid",gridTemplateColumns:"minmax(76px, 110px) minmax(0, 1fr)",gap:"16px",scrollMarginTop:"24px"}}>
+            {group.year !== "日期未提供" && (groupIndex === 0 || displayedTimelineGroups[groupIndex - 1].year !== group.year) && <span id={`archive-year-${group.year}`} style={{position:"absolute",scrollMarginTop:"24px"}} />}
             <div style={{borderRight:"1px solid #d9dfd6",paddingRight:"12px"}}>
               <strong style={{display:"block",fontSize:"1.15rem",color:"#66866b"}}>{group.year}</strong>
               <span style={{fontSize:".82rem",color:"#9a8290"}}>{group.month ? `${group.month} 月` : "未定日期"}</span>
@@ -692,19 +811,38 @@ export default function Home() {
     </form></div>}
     
     {modal && <div className="overlay" onClick={()=>setModal(false)}><form className="dialog large" onSubmit={saveEntry} onClick={e=>e.stopPropagation()}>
-      <div className="dialogTop"><h2>{editing?"編輯活動":"新增活動"}</h2><button type="button" onClick={()=>setModal(false)}>×</button></div>
+      <div className="dialogTop"><h2>{editing?"編輯紀錄":"新增紀錄"}</h2><button type="button" onClick={()=>setModal(false)}>×</button></div>
       <label>紀錄名稱 *<input required value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/></label>
       <div className="twoCols"><div><label>所屬專區（可複選）</label><div style={{display:"flex",flexWrap:"wrap",gap:"7px",marginTop:"7px"}}>{subjects.map(s=>{const selected=(form.subjects ?? [form.subject]).includes(s.value);return <button key={s.value} type="button" aria-pressed={selected} onClick={()=>{const current=form.subjects ?? [form.subject];const next=selected?current.filter(value=>value!==s.value):[...current,s.value];setForm({...form,subjects:next,subject:next[0] || form.subject});}} style={{border:selected?"1px solid #789b7d":"1px solid #deded8",background:selected?"#e8f2e8":"#fff",color:selected?"#456d4b":"#747b73",borderRadius:"999px",padding:"8px 12px",fontSize:".82rem"}}>{selected?"✓ ":"＋ "}{s.label}</button>})}</div><span className="hint">可同時選擇多個專區；Fluffy Family 用於 MilkLove 與 MuvMuv 一起出席的活動。</span></div>
-      <label>分類<select value={form.category} onChange={e=>setForm({...form,category:e.target.value as Category})}>{categories.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label></div>
+      <label>主分類<select value={form.category} onChange={e=>{setForm({...form,category:e.target.value as Category,activity_tags:""});setCustomTagDraft("");}}>{categories.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label></div>
       <div style={{ margin: "4px 0 12px" }}>
-        <label style={{ display: "block", marginBottom: "8px" }}>活動標籤（可複選）</label>
+        <label style={{ display: "block", marginBottom: "8px" }}>{categories.find(item => item.value === form.category)?.label ?? "分類"}標籤（可複選）</label>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "7px" }}>
-          {activityTagOptions.map(tag => {
+          {(categoryTagOptions[form.category] ?? []).map(tag => {
             const selected = form.activity_tags.split(",").map((item: string) => item.trim()).includes(tag);
             return <button key={tag} type="button" onClick={() => toggleActivityTag(tag)} aria-pressed={selected} style={{ border: selected ? "1px solid #789b7d" : "1px solid #deded8", background: selected ? "#e8f2e8" : "#fff", color: selected ? "#456d4b" : "#747b73", borderRadius: "999px", padding: "7px 11px", fontSize: ".8rem" }}>{selected ? "✓ " : "＋ "}{tag}</button>;
           })}
         </div>
-        <span className="hint" style={{ display: "block", marginTop: "7px" }}>點選標籤加入，再點一次即可取消。</span>
+        <span className="hint" style={{ display: "block", marginTop: "7px" }}>只顯示目前主分類的固定標籤；可複選。切換主分類時，先前選取的標籤會清除。</span>
+        {customTags.filter(item => item.category === form.category).length > 0 && <div style={{ marginTop: "12px" }}>
+          <span className="hint" style={{ display: "block", marginBottom: "7px" }}>此分類的自訂標籤（可複選）</span>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "7px" }}>
+            {customTags.filter(item => item.category === form.category).map(item => {
+              const selected = form.activity_tags.split(",").map((value: string) => value.trim().toLowerCase()).includes(item.tag_name.toLowerCase());
+              return <div key={item.id} style={{ display: "inline-flex", alignItems: "center", border: selected ? "1px solid #789b7d" : "1px solid #cbdccf", background: selected ? "#e8f2e8" : "#f7faf6", borderRadius: "999px", overflow: "hidden" }}>
+                <button type="button" onClick={() => toggleActivityTag(item.tag_name)} aria-pressed={selected} style={{ border: 0, background: "transparent", color: "#55745c", padding: "7px 10px 7px 11px", fontSize: ".8rem" }}>{selected ? "✓ " : "＋ "}{item.tag_name}</button>
+                {isAdmin && <button type="button" onClick={() => void deleteCustomTag(item)} aria-label={`刪除自訂標籤 ${item.tag_name}`} title="從自訂標籤清單刪除" style={{ border: 0, borderLeft: "1px solid #cbdccf", background: "transparent", color: "#a45d68", padding: "7px 10px", fontSize: ".9rem", lineHeight: 1 }}>×</button>}
+              </div>;
+            })}
+          </div>
+        </div>}
+        <div style={{ display: "flex", gap: "8px", marginTop: "12px", alignItems: "center" }}>
+          <input value={customTagDraft} onChange={e=>setCustomTagDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void addCustomActivityTag();}}} placeholder="新增此分類的自訂標籤" style={{ flex: 1, minWidth: 0 }}/>
+          <button type="button" className="ghost" onClick={()=>void addCustomActivityTag()}>新增標籤</button>
+        </div>
+        {form.activity_tags.split(",").map((item: string) => item.trim()).filter(Boolean).filter((tag: string) => !(categoryTagOptions[form.category] ?? []).includes(tag) && !customTags.some(saved => saved.category === form.category && saved.tag_name.toLowerCase() === tag.toLowerCase())).length > 0 && <div style={{display:"flex",flexWrap:"wrap",gap:"7px",marginTop:"10px"}}>
+          {form.activity_tags.split(",").map((item: string) => item.trim()).filter(Boolean).filter((tag: string) => !(categoryTagOptions[form.category] ?? []).includes(tag) && !customTags.some(saved => saved.category === form.category && saved.tag_name.toLowerCase() === tag.toLowerCase())).map((tag: string) => <button key={tag} type="button" onClick={()=>toggleActivityTag(tag)} style={{border:"1px solid #cbdccf",background:"#f2f7f1",color:"#55745c",borderRadius:"999px",padding:"7px 11px",fontSize:".8rem"}}>✓ {tag} ×</button>)}
+        </div>}
       </div>
       <div className="twoCols"><label>活動／發布日期<input type="date" value={form.event_date} onChange={e=>setForm({...form,event_date:e.target.value})}/></label>
       <label>品牌／主辦單位<input value={form.brand_or_organizer} onChange={e=>setForm({...form,brand_or_organizer:e.target.value})}/></label></div>
@@ -712,7 +850,7 @@ export default function Home() {
       <label>封面圖片上傳<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(e:ChangeEvent<HTMLInputElement>)=>setImageFile(e.target.files?.[0]??null)}/></label>
       <label>活動相簿（可一次選擇多張圖片）<input type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif" onChange={(e:ChangeEvent<HTMLInputElement>)=>setGalleryFiles(Array.from(e.target.files ?? []))}/></label>
       {galleryFiles.length > 0 && <p className="hint">已選擇 {galleryFiles.length} 張相簿圖片，儲存時會一起上傳。</p>}
-      <label>官方來源連結<input type="url" value={form.source_url} onChange={e=>setForm({...form,source_url:e.target.value})} placeholder="https://..."/></label>
+      <div style={{ padding: "14px", border: "1px solid #e3e8e0", borderRadius: "12px", background: "#fbfcfa" }}><strong style={{ display: "block", color: "#526d57", fontSize: ".88rem", marginBottom: "10px" }}>官方平台連結</strong>{([ ["x","X"], ["instagram","Instagram"], ["youtube","YouTube"], ["tiktok","TikTok"] ] as const).map(([key,label]) => <label key={key} style={{ marginBottom: "9px" }}>{label}<input type="url" value={form.source_links?.[key] ?? ""} onChange={e=>setForm({...form,source_links:{...(form.source_links ?? {}),[key]:e.target.value}})} placeholder="https://..."/></label>)}<label style={{ marginTop: "5px" }}>其他官方來源連結<input type="url" value={form.source_url} onChange={e=>setForm({...form,source_url:e.target.value})} placeholder="https://..."/></label><span className="hint">只需填寫有發布內容的平台，空白欄位不會顯示。</span></div>
       <label>詳細說明<textarea rows={4} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label>
       <label className="check"><input type="checkbox" checked={form.is_published} onChange={e=>setForm({...form,is_published:e.target.checked})}/> 儲存後公開顯示</label>
       <button className="primary wide" disabled={saving}>{saving?"儲存中…":"儲存並同步雲端"}</button>
@@ -776,7 +914,7 @@ export default function Home() {
           ["活動地點", selectedEntry.location || "未提供"]
         ].map(([label, value]) => <div key={label} style={{ padding: "14px 15px", border: "1px solid #e3e8e0", borderRadius: "12px", background: "#fff" }}><span style={{ display: "block", color: "#8a958a", fontSize: ".76rem", marginBottom: "5px" }}>{label}</span><strong style={{ fontSize: ".94rem", fontWeight: 600, color: "#3e5944" }}>{value}</strong></div>)}
       </section>
-      {selectedEntry.source_url && <p style={{ margin: "0 0 18px" }}><a href={selectedEntry.source_url} target="_blank" rel="noreferrer" style={{ color: "#66866b", textDecoration: "underline", textUnderlineOffset: "3px" }}>查看官方來源 ↗</a></p>}
+      {(Object.entries(selectedEntry.source_links ?? {}).filter(([, url]) => typeof url === "string" && url.trim()) as [string,string][]).length > 0 || selectedEntry.source_url ? <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "13px", margin: "2px 0 22px" }}>{([ ["x","X"], ["instagram","Instagram"], ["youtube","YouTube"], ["tiktok","TikTok"] ] as const).map(([key,label]) => { const url = selectedEntry.source_links?.[key]; if (!url?.trim()) return null; const circleStyle = { width: "62px", height: "62px", borderRadius: "50%", border: "4px solid #fff", boxShadow: "0 1px 5px rgba(38,55,43,.18)", display: "inline-flex", alignItems: "center", justifyContent: "center", color: "#fff", textDecoration: "none", flex: "0 0 auto" }; return <a key={key} href={url} target="_blank" rel="noreferrer" aria-label={`開啟 ${label} 官方連結`} title={label} style={{ ...circleStyle, background: key === "x" ? "#050505" : key === "instagram" ? "linear-gradient(135deg,#6b45c5 0%,#d94383 52%,#f2a34a 100%)" : key === "youtube" ? "#e62117" : "#111" }}>{key === "x" ? <span style={{ fontSize: "39px", lineHeight: 1, fontWeight: 300, fontFamily: "Arial,sans-serif" }}>𝕏</span> : key === "instagram" ? <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.7" r="1" fill="currentColor" stroke="none"/></svg> : key === "youtube" ? <svg viewBox="0 0 24 24" width="35" height="35" fill="currentColor" aria-hidden="true"><path d="M23.2 7a3 3 0 0 0-2.1-2.1C19.2 4.4 12 4.4 12 4.4s-7.2 0-9.1.5A3 3 0 0 0 .8 7 31 31 0 0 0 .3 12a31 31 0 0 0 .5 5 3 3 0 0 0 2.1 2.1c1.9.5 9.1.5 9.1.5s7.2 0 9.1-.5a3 3 0 0 0 2.1-2.1 31 31 0 0 0 .5-5 31 31 0 0 0-.5-5ZM9.6 15.6V8.4l6.2 3.6-6.2 3.6Z"/></svg>  : <svg viewBox="-2 -2 36 42" width="30" height="34" aria-hidden="true" preserveAspectRatio="xMidYMid meet"><path d="M18 2h6c.4 4.1 2.5 6.7 6 8v6c-4.1-.1-7.5-1.8-10-4.3v14.1c0 6.1-4.2 10.2-10.1 10.2C4.3 36 0 32.4 0 27.1c0-5.5 4.5-9.5 10.1-9.5 1 0 1.9.1 2.8.4v6.2a6 6 0 0 0-2.8-.7c-2.4 0-4.1 1.5-4.1 3.6 0 2 1.6 3.5 3.8 3.5 2.6 0 4.2-1.8 4.2-4.8V2Z" fill="#25F4EE" transform="translate(-1 1)"/><path d="M18 2h6c.4 4.1 2.5 6.7 6 8v6c-4.1-.1-7.5-1.8-10-4.3v14.1c0 6.1-4.2 10.2-10.1 10.2C4.3 36 0 32.4 0 27.1c0-5.5 4.5-9.5 10.1-9.5 1 0 1.9.1 2.8.4v6.2a6 6 0 0 0-2.8-.7c-2.4 0-4.1 1.5-4.1 3.6 0 2 1.6 3.5 3.8 3.5 2.6 0 4.2-1.8 4.2-4.8V2Z" fill="#FE2C55" transform="translate(1 -1)"/><path d="M18 2h6c.4 4.1 2.5 6.7 6 8v6c-4.1-.1-7.5-1.8-10-4.3v14.1c0 6.1-4.2 10.2-10.1 10.2C4.3 36 0 32.4 0 27.1c0-5.5 4.5-9.5 10.1-9.5 1 0 1.9.1 2.8.4v6.2a6 6 0 0 0-2.8-.7c-2.4 0-4.1 1.5-4.1 3.6 0 2 1.6 3.5 3.8 3.5 2.6 0 4.2-1.8 4.2-4.8V2Z" fill="#fff"/></svg>}</a>; })}{selectedEntry.source_url && <a href={selectedEntry.source_url} target="_blank" rel="noreferrer" aria-label="開啟其他官方來源連結" title="其他官方來源" style={{ width: "62px", height: "62px", borderRadius: "50%", border: "4px solid #fff", boxShadow: "0 1px 5px rgba(38,55,43,.18)", display: "inline-flex", alignItems: "center", justifyContent: "center", background: "#fff", color: "#242424", textDecoration: "none", flex: "0 0 auto" }}><svg viewBox="0 0 48 48" width="34" height="34" fill="currentColor" aria-hidden="true"><circle cx="10" cy="24" r="4.2"/><circle cx="24" cy="24" r="4.2"/><circle cx="38" cy="24" r="4.2"/></svg></a>}</div> : null}
       {(selectedEntry.activity_tags ?? []).length > 0 && <section style={{ margin: "0 0 22px" }}><h3 style={{ margin: "0 0 9px", fontSize: ".9rem", color: "#8a958a" }}>活動標籤</h3><div style={{display:"flex",gap:"7px",flexWrap:"wrap"}}>{selectedEntry.activity_tags!.map(tag => <button type="button" key={tag} onClick={() => { setActivityTagFilter(tag); setSelectedEntry(null); }} style={{border:activityTagFilter===tag?"1px solid #789b7d":"1px solid #d9dfd6",borderRadius:"999px",padding:"7px 12px",fontSize:".8rem",color:"#66866b",background:activityTagFilter===tag?"#e8f2e8":"#fff",cursor:"pointer"}}>#{tag}</button>)}</div></section>}
       <section style={{ margin: "0 0 24px", padding: "18px", borderRadius: "14px", background: "#fff", border: "1px solid #e6e9e3" }}><h3 style={{ margin: "0 0 10px", fontFamily: "Georgia, serif", fontSize: "1.25rem" }}>活動紀錄</h3><p style={{ whiteSpace: "pre-wrap", lineHeight: 1.8, color: "#59665d", margin: 0 }}>{selectedEntry.description || "暫無詳細說明"}</p></section>
       {isAdmin && (
